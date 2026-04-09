@@ -4,14 +4,24 @@ from typing import List, Dict, Any, Optional
 
 from .admin_misc import back_button, home_button, cancel_button
 
-def bot_settings_kb() -> InlineKeyboardMarkup:
+def bot_settings_kb(flash_active: bool = False, tickets_enabled: bool = False) -> InlineKeyboardMarkup:
     """
     Клавиатура раздела 'Настройки бота'.
+
+    Args:
+        flash_active: Активна ли флеш-распродажа прямо сейчас
+        tickets_enabled: Включена ли система тикетов
     """
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text='🔄 Обновления', callback_data='admin_update_bot'))
     builder.row(InlineKeyboardButton(text='✏️ Изменить тексты', callback_data='admin_edit_texts'))
     builder.row(InlineKeyboardButton(text='🔗 Реферальная система', callback_data='admin_referral'))
+    flash_icon = "🔥" if flash_active else "💤"
+    builder.row(InlineKeyboardButton(text=f'{flash_icon} Флеш-распродажа', callback_data='admin_flash_sale'))
+    tickets_icon = "🟢" if tickets_enabled else "⚪"
+    builder.row(InlineKeyboardButton(text=f'{tickets_icon} Тикеты поддержки', callback_data='admin_tickets_settings'))
+    builder.row(InlineKeyboardButton(text='📋 Открытые тикеты', callback_data='admin_tickets_open'))
+    builder.row(InlineKeyboardButton(text='🔗 Ссылки (политика/соглашение)', callback_data='admin_legal_links'))
     builder.row(InlineKeyboardButton(text='🛑 Остановить бота', callback_data='admin_stop_bot'))
     builder.row(back_button('admin_panel'), home_button())
     return builder.as_markup()
@@ -66,7 +76,7 @@ def trial_edit_text_cancel_kb() -> InlineKeyboardMarkup:
 def referral_main_kb(enabled: bool, reward_type: str, levels: List[Dict[str, Any]]) -> InlineKeyboardMarkup:
     """
     Главное меню реферальной системы.
-    
+
     Args:
         enabled: Включена ли система
         reward_type: Тип начисления ('days' или 'balance')
@@ -80,6 +90,7 @@ def referral_main_kb(enabled: bool, reward_type: str, levels: List[Dict[str, Any
     else:
         type_text = '💰 Режим: На баланс'
     builder.row(InlineKeyboardButton(text=type_text, callback_data='admin_referral_toggle_type'))
+    builder.row(InlineKeyboardButton(text='🎁 Бонус за регистрацию', callback_data='admin_referral_signup_bonus'))
     for level in levels:
         level_num = level['level_number']
         percent = level['percent']

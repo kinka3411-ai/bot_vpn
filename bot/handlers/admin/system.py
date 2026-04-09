@@ -14,6 +14,7 @@ from aiogram.filters import Command
 
 from config import GITHUB_REPO_URL
 from bot.utils.admin import is_admin
+from bot.states.admin_states import AdminStates
 from bot.utils.git_utils import (
     check_git_available,
     get_current_commit,
@@ -70,15 +71,201 @@ async def show_bot_settings(callback: CallbackQuery, state: FSMContext):
         "Выберите действие:"
     )
     
-    await safe_edit_or_send(callback.message, 
+    from database.requests import is_flash_sale_active, is_ticket_support_enabled
+    flash_active = is_flash_sale_active()
+    tickets_enabled = is_ticket_support_enabled()
+    await safe_edit_or_send(callback.message,
         text,
-        reply_markup=bot_settings_kb()
+        reply_markup=bot_settings_kb(flash_active=flash_active, tickets_enabled=tickets_enabled)
     )
     await callback.answer()
 
 
+@router.callback_query(F.data == "admin_tickets_settings")
+async def admin_tickets_settings(callback: CallbackQuery, state: FSMContext):
+    """Настройки системы тикетов поддержки."""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
+        return
+    from database.requests import is_ticket_support_enabled, set_setting, get_ticket_count_by_status
+    enabled = is_ticket_support_enabled()
+    open_count = get_ticket_count_by_status('open')
+    status_text = "✅ Включена" if enabled else "❌ Выключена"
+    text = (
+        "🎫 <b>Система тикетов поддержки</b>\n\n"
+        f"📊 Статус: {status_text}\n"
+        f"📬 Открытых тикетов: {open_count}\n\n"
+        "При включении в главном меню пользователей появляется кнопка «Тикеты поддержки»."
+    )
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    from aiogram.types import InlineKeyboardButton
+    builder = InlineKeyboardBuilder()
+    toggle_text = "🟢 Выключить" if enabled else "⚪ Включить"
+    builder.row(InlineKeyboardButton(text=toggle_text, callback_data="admin_tickets_toggle"))
+    builder.row(InlineKeyboardButton(text="📋 Открытые тикеты", callback_data="admin_tickets_open"))
+    builder.row(
+        InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_bot_settings"),
+        InlineKeyboardButton(text="🈴 На главную", callback_data="start")
+    )
+    await safe_edit_or_send(callback.message, text, reply_markup=builder.as_markup())
+    await callback.answer()
 
 
+@router.callback_query(F.data == "admin_tickets_toggle")
+async def admin_tickets_toggle(callback: CallbackQuery, state: FSMContext):
+    """Переключение системы тикетов."""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
+        return
+    from database.requests import is_ticket_support_enabled, set_setting
+    current = is_ticket_support_enabled()
+    new_val = '0' if current else '1'
+    set_setting('ticket_support_enabled', new_val)
+    action = "включена" if new_val == '1' else "выключена"
+    await callback.answer(f"Система тикетов {action}")
+    await admin_tickets_settings(callback, state)
+
+
+@router.callback_query(F.data == "admin_legal_links")
+async def admin_legal_links(callback: CallbackQuery, state: FSMContext):
+    """Настройка ссылок на политику и соглашение."""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
+        return
+    from database.requests import get_setting
+    privacy_url = get_setting('privacy_policy_url', '') or '—'
+    terms_url = get_setting('terms_url', '') or '—'
+    text = (
+        "🔗 <b>Юридические ссылки</b>\n\n"
+        f"🔒 Политика конфиденциальности:\n<code>{privacy_url}</code>\n\n"
+        f"📜 Пользовательское соглашение:\n<code>{terms_url}</code>\n\n"
+        "Если ссылки заданы, кнопки появятся в главном меню пользователей."
+    )
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    from aiogram.types import InlineKeyboardButton
+    builder = InlineKeyboardBuilder()
+    builder.row(InlineKeyboardButton(text="🔒 Изменить политику", callback_data="admin_set_privacy_url"))
+    builder.row(InlineKeyboardButton(text="📜 Изменить соглашение", callback_data="admin_set_terms_url"))
+    if get_setting('privacy_policy_url', ''):
+        builder.row(InlineKeyboardButton(text="🗑 Удалить политику", callback_data="admin_clear_privacy_url"))
+    if get_setting('terms_url', ''):
+        builder.row(InlineKeyboardButton(text="🗑 Удалить соглашение", callback_data="admin_clear_terms_url"))
+    builder.row(
+        InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_bot_settings"),
+        InlineKeyboardButton(text="🈴 На главную", callback_data="start")
+    )
+    await safe_edit_or_send(callback.message, text, reply_markup=builder.as_markup())
+    await callback.answer()
+
+
+@router.callback_query(F.data == "admin_set_privacy_url")
+async def admin_set_privacy_url(callback: CallbackQuery, state: FSMContext):
+    """Запрос нового URL политики конфиденциальности."""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
+        return
+    from bot.states.admin_states import AdminStates
+    await state.set_state(AdminStates.waiting_for_link_url)
+    await state.update_data(legal_link_type='privacy_policy_url', legal_back='admin_legal_links')
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    from aiogram.types import InlineKeyboardButton
+    builder = InlineKeyboardBuilder()
+    builder.row(InlineKeyboardButton(text="❌ Отмена", callback_data="admin_legal_links"))
+    await safe_edit_or_send(
+        callback.message,
+        "🔒 <b>Политика конфиденциальности</b>\n\nВведите URL (начинается с https://):",
+        reply_markup=builder.as_markup()
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "admin_set_terms_url")
+async def admin_set_terms_url(callback: CallbackQuery, state: FSMContext):
+    """Запрос нового URL пользовательского соглашения."""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
+        return
+    from bot.states.admin_states import AdminStates
+    await state.set_state(AdminStates.waiting_for_link_url)
+    await state.update_data(legal_link_type='terms_url', legal_back='admin_legal_links')
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    from aiogram.types import InlineKeyboardButton
+    builder = InlineKeyboardBuilder()
+    builder.row(InlineKeyboardButton(text="❌ Отмена", callback_data="admin_legal_links"))
+    await safe_edit_or_send(
+        callback.message,
+        "📜 <b>Пользовательское соглашение</b>\n\nВведите URL (начинается с https://):",
+        reply_markup=builder.as_markup()
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "admin_clear_privacy_url")
+async def admin_clear_privacy_url(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
+        return
+    from database.requests import set_setting
+    set_setting('privacy_policy_url', '')
+    await callback.answer("✅ Ссылка на политику удалена")
+    await admin_legal_links(callback, state)
+
+
+@router.callback_query(F.data == "admin_clear_terms_url")
+async def admin_clear_terms_url(callback: CallbackQuery, state: FSMContext):
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
+        return
+    from database.requests import set_setting
+    set_setting('terms_url', '')
+    await callback.answer("✅ Ссылка на соглашение удалена")
+    await admin_legal_links(callback, state)
+
+
+@router.message(AdminStates.waiting_for_link_url)
+async def admin_legal_link_input(message: Message, state: FSMContext):
+    """Обработка ввода URL для юридических ссылок."""
+    if not is_admin(message.from_user.id):
+        return
+    data = await state.get_data()
+    link_type = data.get('legal_link_type')
+    if not link_type:
+        await state.clear()
+        return
+    url = (message.text or "").strip()
+    if not url.startswith(('http://', 'https://')):
+        await safe_edit_or_send(message, "❌ URL должен начинаться с http:// или https://. Попробуйте ещё раз:")
+        return
+    from database.requests import set_setting
+    set_setting(link_type, url)
+    await state.clear()
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    await callback_answer_legal_links(message, state)
+
+
+async def callback_answer_legal_links(message: Message, state: FSMContext):
+    from database.requests import get_setting
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    from aiogram.types import InlineKeyboardButton
+    privacy_url = get_setting('privacy_policy_url', '') or '—'
+    terms_url = get_setting('terms_url', '') or '—'
+    text = (
+        "✅ <b>Ссылка сохранена</b>\n\n"
+        "🔗 <b>Юридические ссылки</b>\n\n"
+        f"🔒 Политика конфиденциальности:\n<code>{privacy_url}</code>\n\n"
+        f"📜 Пользовательское соглашение:\n<code>{terms_url}</code>"
+    )
+    builder = InlineKeyboardBuilder()
+    builder.row(InlineKeyboardButton(text="🔒 Изменить политику", callback_data="admin_set_privacy_url"))
+    builder.row(InlineKeyboardButton(text="📜 Изменить соглашение", callback_data="admin_set_terms_url"))
+    builder.row(
+        InlineKeyboardButton(text="⬅️ Назад", callback_data="admin_bot_settings"),
+        InlineKeyboardButton(text="🈴 На главную", callback_data="start")
+    )
+    await safe_edit_or_send(message, text, reply_markup=builder.as_markup(), force_new=True)
 
 
 # ============================================================================

@@ -48,6 +48,14 @@ async def show_referral_menu(callback: CallbackQuery, state: FSMContext):
     conditions_data = get_message_data('referral_conditions_text', '')
     conditions_text = conditions_data.get('text', '')
     
+    from database.requests import get_setting
+    bonus_str = get_setting('referral_signup_bonus_cents', '5000')
+    try:
+        bonus_cents = int(bonus_str)
+    except (ValueError, TypeError):
+        bonus_cents = 0
+    bonus_rub = bonus_cents // 100
+
     status_emoji = "🟢" if enabled else "⚪"
     status_text = "включена" if enabled else "выключена"
     
@@ -59,7 +67,8 @@ async def show_referral_menu(callback: CallbackQuery, state: FSMContext):
     text = (
         f"🔗 <b>Реферальная система</b>\n\n"
         f"{status_emoji} Статус: <b>{status_text}</b>\n"
-        f"📊 Режим начисления: <b>{type_text}</b>\n\n"
+        f"📊 Режим начисления: <b>{type_text}</b>\n"
+        f"🎁 Бонус за регистрацию: <b>{bonus_rub} ₽</b> (только для режима «Баланс»)\n\n"
         f"<b>Уровни:</b>\n"
     )
     
@@ -304,4 +313,73 @@ async def referral_conditions_start(callback: CallbackQuery, state: FSMContext):
         allowed_types=['text', 'photo'],
     )
     await callback.answer()
+
+
+@router.callback_query(F.data == "admin_referral_signup_bonus")
+async def referral_signup_bonus_start(callback: CallbackQuery, state: FSMContext):
+    """Настройка бонуса за регистрацию по реферальной ссылке."""
+    if not is_admin(callback.from_user.id):
+        await callback.answer("⛔ Доступ запрещён", show_alert=True)
+        return
+
+    from database.requests import get_setting
+    bonus_str = get_setting('referral_signup_bonus_cents', '5000')
+    try:
+        bonus_cents = int(bonus_str)
+    except (ValueError, TypeError):
+        bonus_cents = 0
+    bonus_rub = bonus_cents // 100
+
+    await state.set_state(AdminStates.waiting_balance_amount)
+    await state.update_data(editing_signup_bonus=True)
+
+    text = (
+        f"🎁 <b>Бонус за регистрацию по реферальной ссылке</b>\n\n"
+        f"Текущий бонус: <b>{bonus_rub} ₽</b>\n\n"
+        "Этот бонус начисляется рефереру в рублях на баланс, когда кто-то впервые регистрируется по его ссылке.\n"
+        "Работает только в режиме <b>«На баланс»</b>.\n\n"
+        "Введите сумму бонуса в рублях (0 — отключить):"
+    )
+    await safe_edit_or_send(callback.message, text, reply_markup=referral_back_kb())
+    await callback.answer()
+
+
+@router.message(AdminStates.waiting_balance_amount)
+async def referral_signup_bonus_input(message: Message, state: FSMContext):
+    """Обработка ввода суммы бонуса."""
+    if not is_admin(message.from_user.id):
+        return
+
+    data = await state.get_data()
+    if not data.get('editing_signup_bonus'):
+        return
+
+    text = (message.text or "").strip()
+    if not text.isdigit() or int(text) < 0:
+        await safe_edit_or_send(message, "❌ Введите целое число (рубли, 0 — отключить):")
+        return
+
+    bonus_rub = int(text)
+    bonus_cents = bonus_rub * 100
+
+    from database.requests import set_setting
+    set_setting('referral_signup_bonus_cents', str(bonus_cents))
+    await state.update_data(editing_signup_bonus=False)
+
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+    class FakeCallback:
+        def __init__(self, msg, user_obj):
+            self.message = msg
+            self.from_user = user_obj
+            self.bot = msg.bot
+            self.data = "admin_referral"
+        async def answer(self, *args, **kwargs):
+            pass
+
+    fake = FakeCallback(message, message.from_user)
+    await show_referral_menu(fake, state)
 

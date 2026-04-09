@@ -34,6 +34,7 @@ __all__ = [
     'deduct_from_balance',
     'get_user_referral_coefficient',
     'set_user_referral_coefficient',
+    'get_detailed_referral_stats',
 ]
 
 def _generate_referral_code() -> str:
@@ -557,3 +558,58 @@ def set_user_referral_coefficient(user_id: int, coefficient: float) -> bool:
         if success:
             logger.info(f"Коэффициент пользователя {user_id} установлен: {coefficient}")
         return success
+
+
+def get_detailed_referral_stats(referrer_id: int) -> Dict[str, Any]:
+    """
+    Возвращает детальную статистику рефералов пользователя.
+
+    Args:
+        referrer_id: Внутренний ID реферера
+
+    Returns:
+        Словарь с полной статистикой:
+        - total_invited: всего приглашено пользователей (1-й уровень)
+        - with_purchases: из них совершили хотя бы одну покупку
+        - total_earned_cents: суммарно заработано копеек (все уровни)
+        - total_earned_days: суммарно заработано дней (все уровни)
+    """
+    with get_db() as conn:
+        cursor = conn.execute(
+            "SELECT COUNT(*) as cnt FROM users WHERE referred_by = ?",
+            (referrer_id,)
+        )
+        row = cursor.fetchone()
+        total_invited = row['cnt'] if row else 0
+
+        cursor = conn.execute(
+            """
+            SELECT COUNT(DISTINCT u.id) as cnt
+            FROM users u
+            JOIN payments p ON p.user_id = u.id
+            WHERE u.referred_by = ? AND p.status = 'paid'
+            """,
+            (referrer_id,)
+        )
+        row = cursor.fetchone()
+        with_purchases = row['cnt'] if row else 0
+
+        cursor = conn.execute(
+            """
+            SELECT COALESCE(SUM(rs.total_reward_cents), 0) as total_cents,
+                   COALESCE(SUM(rs.total_reward_days), 0) as total_days
+            FROM referral_stats rs
+            WHERE rs.referrer_id = ?
+            """,
+            (referrer_id,)
+        )
+        row = cursor.fetchone()
+        total_earned_cents = row['total_cents'] if row else 0
+        total_earned_days = row['total_days'] if row else 0
+
+        return {
+            'total_invited': total_invited,
+            'with_purchases': with_purchases,
+            'total_earned_cents': total_earned_cents,
+            'total_earned_days': total_earned_days,
+        }

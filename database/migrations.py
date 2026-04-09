@@ -28,7 +28,7 @@ def _add_column(conn: sqlite3.Connection, table: str, column_def: str) -> None:
 
 
 # Текущая версия схемы БД
-LATEST_VERSION = 16
+LATEST_VERSION = 17
 
 
 def get_current_version() -> int:
@@ -1361,6 +1361,63 @@ def migration_16(conn: sqlite3.Connection) -> None:
     logger.info("Миграция v16 применена")
 
 
+def migration_17(conn: sqlite3.Connection) -> None:
+    """
+    Миграция v17: Тикеты поддержки, флеш-распродажи, бонус при регистрации по рефералу, политика/соглашение.
+
+    Изменения:
+    - Таблица support_tickets: тикеты поддержки пользователей
+    - Настройки флеш-распродажи: flash_sale_enabled, flash_sale_discount_pct, flash_sale_ends_at, flash_sale_text
+    - Настройки политики и соглашения: privacy_policy_url, terms_url, privacy_policy_text, terms_text
+    - Настройка реферального бонуса при регистрации: referral_signup_bonus_cents
+    - Настройка ticket_support_enabled
+    """
+    logger.info("Применение миграции v17 (Тикеты, флеш-распродажи, реф.бонус, политика)...")
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS support_tickets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            subject TEXT NOT NULL,
+            status TEXT DEFAULT 'open',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_support_tickets_status ON support_tickets(status)")
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS support_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ticket_id INTEGER NOT NULL REFERENCES support_tickets(id) ON DELETE CASCADE,
+            sender_type TEXT NOT NULL,
+            telegram_message_id INTEGER,
+            text TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_support_messages_ticket ON support_messages(ticket_id)")
+
+    new_settings = [
+        ('flash_sale_enabled', '0'),
+        ('flash_sale_discount_pct', '20'),
+        ('flash_sale_ends_at', ''),
+        ('flash_sale_text', '🔥 <b>Флеш-распродажа!</b>\n\nСкидка %скидка%% на все тарифы!\nОсталось времени: %таймер%'),
+        ('privacy_policy_url', ''),
+        ('terms_url', ''),
+        ('referral_signup_bonus_cents', '5000'),
+        ('ticket_support_enabled', '0'),
+    ]
+    for key, value in new_settings:
+        conn.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+            (key, value)
+        )
+
+    logger.info("Миграция v17 применена")
+
+
 MIGRATIONS = {
     1: migration_1,
     2: migration_2,
@@ -1378,6 +1435,7 @@ MIGRATIONS = {
     14: migration_14,
     15: migration_15,
     16: migration_16,
+    17: migration_17,
 }
 
 

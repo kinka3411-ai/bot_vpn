@@ -115,27 +115,26 @@ async def show_admin_panel(callback: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "admin_author_support")
 async def show_author_support(callback: CallbackQuery):
-    """Показывает экран поддержки автора."""
+    """Показывает экран поддержки автора бота (разработчика платформы)."""
     if not is_admin(callback.from_user.id):
         await callback.answer("⛔ Доступ запрещён", show_alert=True)
         return
-        
-    await callback.answer()
-    
-    text = (
 
-        "👤 <b>Автор и поддержка</b>\n\n"
-        "<b>Владелец сервиса</b>: <a href=\"https://t.me/kikiki190\">Nikolay</a>\n\n"
-        "Добро пожаловать в <b>Bobrik_Vpn</b>! Мы ценим, что вы выбрали наш сервис.\n\n"
-        "Если у вас возникли вопросы по работе VPN, оплате или настройке ключей — пишите в личные сообщения.\n\n"
-        "📢 <b>Поддержка</b>: @kikiki190\n"
-        "💳 <b>По вопросам оплаты</b>: @kikiki190\n"
-    
+    await callback.answer()
+
+    text = (
+        "🤍 <b>Поддержка разработчика бота</b>\n\n"
+        "Этот бот создан на основе платформы <b>YadrenoVPN</b>.\n\n"
+        "Если вам нравится проект и вы хотите поддержать разработчика — "
+        "любая помощь очень ценится!\n\n"
+        "💬 <b>Связь с разработчиком</b>: @plushkin_blog\n"
+        "📢 <b>Канал проекта</b>: @YadrenoRu\n\n"
+        "Спасибо что используете YadrenoVPN! 🚀"
     )
-    
+
     try:
         await safe_edit_or_send(
-            callback.message, 
+            callback.message,
             text,
             reply_markup=author_support_kb()
         )

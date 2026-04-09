@@ -17,6 +17,8 @@ from database.requests import (
     get_user_balance,
     ensure_user_referral_code,
     get_active_referral_levels,
+    get_detailed_referral_stats,
+    get_setting,
 )
 from bot.keyboards.user import referral_menu_kb
 from bot.utils.text import safe_edit_or_send, escape_html
@@ -71,12 +73,18 @@ async def show_referral_system(callback: CallbackQuery):
     conditions_data = get_message_data('referral_conditions_text', '')
     conditions_text = conditions_data.get('text', '')
     conditions_photo = conditions_data.get('photo_file_id')
-    all_levels = get_referral_levels()
     active_levels = get_active_referral_levels()
     stats = get_referral_stats(user_internal_id)
     balance = get_user_balance(user_internal_id)
-    
-    # Весь текст в HTML
+    detailed = get_detailed_referral_stats(user_internal_id)
+
+    bonus_str = get_setting('referral_signup_bonus_cents', '5000')
+    try:
+        bonus_cents = int(bonus_str)
+    except (ValueError, TypeError):
+        bonus_cents = 0
+    bonus_rub = bonus_cents // 100
+
     text_lines = [
         "👥 <b>Реферальная система</b>",
         "",
@@ -84,51 +92,64 @@ async def show_referral_system(callback: CallbackQuery):
         f"<code>{escape_html(referral_link)}</code>",
         "",
     ]
-    
+
+    if reward_type == 'balance' and bonus_rub > 0:
+        text_lines.append(f"🎁 Бонус за каждого нового реферала: <b>{bonus_rub} ₽</b>")
+        text_lines.append("")
+
     text_lines.append("━━━━━━━━━━━━━━━")
     text_lines.append("📝 <b>Условия:</b>")
     if conditions_text:
-        # Текст из редактора уже в HTML
         text_lines.append(conditions_text)
     elif reward_type == 'days':
         text_lines.append(DEFAULT_CONDITIONS_DAYS)
     else:
         text_lines.append(DEFAULT_CONDITIONS_BALANCE)
     text_lines.append("")
-    
-    stats_by_level = {s['level']: s for s in stats} if stats else {}
-    
+
     text_lines.append("━━━━━━━━━━━━━━━")
     text_lines.append("📊 <b>Ваша статистика:</b>")
     text_lines.append("")
-    
+    text_lines.append(f"👤 Всего приглашено: <b>{detailed['total_invited']}</b> чел.")
+    text_lines.append(f"💳 Из них оплатили: <b>{detailed['with_purchases']}</b> чел.")
+    text_lines.append("")
+
+    stats_by_level = {s['level']: s for s in stats} if stats else {}
+
     for level_num, percent in active_levels:
         level_stat = stats_by_level.get(level_num)
         count = level_stat['count'] if level_stat else 0
-        
+
         if reward_type == 'days':
             total_reward = level_stat['total_reward_days'] if level_stat else 0
             reward_display = escape_html(f"{total_reward} дн.")
         else:
             total_reward = level_stat['total_reward_cents'] if level_stat else 0
             reward_display = escape_html(format_price_compact(total_reward))
-        
-        # Динамические значения экранируются через escape_html
+
         text_lines.append(
             f"Уровень {escape_html(str(level_num))} "
             f"({escape_html(str(percent))}%): "
-            f"{escape_html(str(count))} чел. — {reward_display}"
+            f"{escape_html(str(count))} чел. — заработано {reward_display}"
         )
+
+    if reward_type == 'days' and detailed['total_earned_days'] > 0:
+        text_lines.append("")
+        text_lines.append(f"🏆 Итого заработано дней: <b>{detailed['total_earned_days']}</b>")
+    elif reward_type == 'balance' and detailed['total_earned_cents'] > 0:
+        text_lines.append("")
+        text_lines.append(f"🏆 Итого заработано: <b>{format_price_compact(detailed['total_earned_cents'])}</b>")
+
     text_lines.append("")
-    
+
     if reward_type == 'balance':
         text_lines.append("━━━━━━━━━━━━━━━")
         text_lines.append(f"💰 <b>Ваш баланс:</b> {escape_html(format_price_compact(balance))}")
         text_lines.append("")
-    
+
     text = "\n".join(text_lines)
-    
-    await safe_edit_or_send(callback.message, 
+
+    await safe_edit_or_send(callback.message,
         text,
         reply_markup=referral_menu_kb(),
         photo=conditions_photo,

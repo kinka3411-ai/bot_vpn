@@ -24,6 +24,7 @@ def get_welcome_text(is_admin: bool=False) -> tuple:
         Кортеж (text, photo_file_id) — текст и опциональное фото
     """
     from database.requests import get_all_tariffs, get_setting, is_crypto_configured, is_stars_enabled, is_cards_enabled, is_yookassa_qr_configured
+    from database.requests import is_flash_sale_active, get_flash_sale_discount_pct, get_flash_sale_ends_at, get_flash_sale_text, format_flash_sale_countdown
     from bot.utils.text import escape_html
     from bot.utils.message_editor import get_message_data
     welcome_data = get_message_data('main_page_text', '🔐 <b>Добро пожаловать в VPN-бот!</b>')
@@ -33,6 +34,8 @@ def get_welcome_text(is_admin: bool=False) -> tuple:
     stars_enabled = is_stars_enabled()
     cards_enabled = is_cards_enabled()
     yookassa_qr_enabled = is_yookassa_qr_configured()
+    flash_active = is_flash_sale_active()
+    flash_discount = get_flash_sale_discount_pct() if flash_active else 0
     tariffs = get_all_tariffs()
     tariff_lines = []
     if tariffs:
@@ -41,15 +44,29 @@ def get_welcome_text(is_admin: bool=False) -> tuple:
             prices = []
             if crypto_enabled:
                 price_usd = tariff['price_cents'] / 100
+                if flash_active and flash_discount > 0:
+                    price_usd = price_usd * (1 - flash_discount / 100)
                 price_str = f'{price_usd:g}'.replace('.', ',')
                 prices.append(f'${escape_html(price_str)}')
             if stars_enabled:
-                prices.append(f"{tariff['price_stars']} ⭐")
+                stars = tariff['price_stars']
+                if flash_active and flash_discount > 0:
+                    stars = max(1, int(stars * (1 - flash_discount / 100)))
+                prices.append(f"{stars} ⭐")
             if (cards_enabled or yookassa_qr_enabled) and tariff.get('price_rub', 0) > 0:
-                prices.append(f"{int(tariff['price_rub'])} ₽")
+                price_rub = int(tariff['price_rub'])
+                if flash_active and flash_discount > 0:
+                    price_rub = max(1, int(price_rub * (1 - flash_discount / 100)))
+                prices.append(f"{price_rub} ₽")
             price_display = ' / '.join(prices) if prices else 'Цена не установлена'
             tariff_lines.append(f"• {escape_html(tariff['name'])} — {price_display}")
     tariff_text = '\n'.join(tariff_lines)
+    if flash_active:
+        ends_at = get_flash_sale_ends_at()
+        countdown = format_flash_sale_countdown(ends_at)
+        flash_template = get_flash_sale_text()
+        flash_banner = flash_template.replace('%скидка%', str(flash_discount)).replace('%таймер%', countdown)
+        tariff_text = flash_banner + '\n\n' + tariff_text
     if '%без_тарифов%' in welcome_text:
         return (welcome_text.replace('%без_тарифов%', ''), photo_file_id)
     if '%тарифы%' not in welcome_text:
@@ -105,10 +122,33 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
         if referrer and referrer['id'] != user['id']:
             if set_user_referrer(user['id'], referrer['id']):
                 logger.info(f"User {user_id} привязан к рефереру {referrer['telegram_id']}")
-    from database.requests import is_trial_enabled, get_trial_tariff_id, has_used_trial
+                from database.requests import get_referral_reward_type, add_to_balance, get_setting
+                bonus_str = get_setting('referral_signup_bonus_cents', '5000')
+                try:
+                    bonus_cents = int(bonus_str)
+                except (ValueError, TypeError):
+                    bonus_cents = 0
+                if bonus_cents > 0 and get_referral_reward_type() == 'balance':
+                    from database.requests import get_user_internal_id
+                    referrer_internal_id = referrer['id']
+                    add_to_balance(referrer_internal_id, bonus_cents)
+                    bonus_rub = bonus_cents // 100
+                    logger.info(f"Реферальный бонус {bonus_cents} коп. начислен рефереру ID={referrer_internal_id}")
+                    try:
+                        await message.bot.send_message(
+                            referrer['telegram_id'],
+                            f"🎉 <b>Новый реферал!</b>\n\nПо вашей ссылке зарегистрировался новый пользователь.\n"
+                            f"💰 Вам начислен бонус <b>{bonus_rub} ₽</b> на баланс!"
+                        )
+                    except Exception:
+                        pass
+    from database.requests import is_trial_enabled, get_trial_tariff_id, has_used_trial, is_ticket_support_enabled, get_setting
     show_trial = is_trial_enabled() and get_trial_tariff_id() is not None and (not has_used_trial(user_id))
     show_referral = is_referral_enabled()
-    kb = main_menu_kb(is_admin=is_admin, show_trial=show_trial, show_referral=show_referral)
+    show_tickets = is_ticket_support_enabled()
+    privacy_url = get_setting('privacy_policy_url', '') or None
+    terms_url = get_setting('terms_url', '') or None
+    kb = main_menu_kb(is_admin=is_admin, show_trial=show_trial, show_referral=show_referral, show_tickets=show_tickets, privacy_url=privacy_url, terms_url=terms_url)
     try:
         await safe_edit_or_send(message, text, reply_markup=kb, photo=welcome_photo, force_new=True)
     except TelegramForbiddenError:
@@ -126,10 +166,13 @@ async def callback_start(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     is_admin = user_id in ADMIN_IDS
     (text, welcome_photo) = get_welcome_text(is_admin)
-    from database.requests import is_trial_enabled, get_trial_tariff_id, has_used_trial
+    from database.requests import is_trial_enabled, get_trial_tariff_id, has_used_trial, is_ticket_support_enabled, get_setting
     show_trial = is_trial_enabled() and get_trial_tariff_id() is not None and (not has_used_trial(user_id))
     show_referral = is_referral_enabled()
-    kb = main_menu_kb(is_admin=is_admin, show_trial=show_trial, show_referral=show_referral)
+    show_tickets = is_ticket_support_enabled()
+    privacy_url = get_setting('privacy_policy_url', '') or None
+    terms_url = get_setting('terms_url', '') or None
+    kb = main_menu_kb(is_admin=is_admin, show_trial=show_trial, show_referral=show_referral, show_tickets=show_tickets, privacy_url=privacy_url, terms_url=terms_url)
     await safe_edit_or_send(callback.message, text, reply_markup=kb, photo=welcome_photo)
     await callback.answer()
 

@@ -7,27 +7,37 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 
-def main_menu_kb(is_admin: bool = False, show_trial: bool = False, show_referral: bool = False) -> InlineKeyboardMarkup:
+def main_menu_kb(
+    is_admin: bool = False,
+    show_trial: bool = False,
+    show_referral: bool = False,
+    show_tickets: bool = False,
+    privacy_url: str = None,
+    terms_url: str = None,
+) -> InlineKeyboardMarkup:
     """
     Главное меню пользователя.
-    
+
     Args:
         is_admin: Показывать ли кнопку админ-панели
         show_trial: Показывать ли кнопку «Пробная подписка»
         show_referral: Показывать ли кнопку «Реферальная система»
+        show_tickets: Показывать ли кнопку «Тикеты поддержки»
+        privacy_url: URL политики конфиденциальности (None — скрыть)
+        terms_url: URL пользовательского соглашения (None — скрыть)
     """
     builder = InlineKeyboardBuilder()
-    
+
     builder.row(
         InlineKeyboardButton(text="🔑 Мои ключи", callback_data="my_keys"),
         InlineKeyboardButton(text="💳 Купить ключ", callback_data="buy_key")
     )
-    
+
     if show_trial:
         builder.row(
             InlineKeyboardButton(text="🎁 Пробная подписка", callback_data="trial_subscription")
         )
-    
+
     if show_referral:
         builder.row(
             InlineKeyboardButton(text="🔗 Реферальная ссылка", callback_data="referral_system"),
@@ -37,12 +47,25 @@ def main_menu_kb(is_admin: bool = False, show_trial: bool = False, show_referral
         builder.row(
             InlineKeyboardButton(text="❓ Справка", callback_data="help")
         )
-    
+
+    if show_tickets:
+        builder.row(
+            InlineKeyboardButton(text="🎫 Поддержка (тикеты)", callback_data="support_tickets")
+        )
+
+    legal_buttons = []
+    if privacy_url:
+        legal_buttons.append(InlineKeyboardButton(text="🔒 Политика", url=privacy_url))
+    if terms_url:
+        legal_buttons.append(InlineKeyboardButton(text="📜 Соглашение", url=terms_url))
+    if legal_buttons:
+        builder.row(*legal_buttons)
+
     if is_admin:
         builder.row(
             InlineKeyboardButton(text="⚙️ Админ-панель", callback_data="admin_panel")
         )
-    
+
     return builder.as_markup()
 
 

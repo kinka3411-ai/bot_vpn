@@ -105,11 +105,14 @@ def update_confirm_kb(has_updates: bool=True, has_blocking: bool=False, is_beta_
     return builder.as_markup()
 
 def author_support_kb() -> InlineKeyboardMarkup:
-    """Клавиатура для экрана поддержки автора."""
+    """Клавиатура для экрана поддержки разработчика."""
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text='💳 Карты РФ', url='https://yoomoney.ru/fundraise/1GJ73GGRJBC.260318'),
-        InlineKeyboardButton(text='💰 USDT', url='https://t.me/Ya_SellerBot?start=item-40')
+        InlineKeyboardButton(text='💬 Разработчик', url='https://t.me/plushkin_blog'),
+        InlineKeyboardButton(text='📢 Канал', url='https://t.me/YadrenoRu')
+    )
+    builder.row(
+        InlineKeyboardButton(text='💳 Поддержать (Карта РФ)', url='https://yoomoney.ru/fundraise/1GJ73GGRJBC.260318')
     )
     builder.row(back_button('admin_panel'), home_button())
     return builder.as_markup()
